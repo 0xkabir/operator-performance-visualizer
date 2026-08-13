@@ -10,7 +10,7 @@ app.add_middleware(
     CORSMiddleware,
     # For production security, replace "*" with ["https://sol-pib-deduction.pages.dev"]
     allow_origins=["*"], 
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["GET"],
     allow_headers=["*"],
 )
