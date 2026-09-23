@@ -20,6 +20,12 @@ MOTHERDUCK_TOKEN = os.getenv("MOTHERDUCK_TOKEN")
 DATABASE = "operator_performance"
 TABLE = "pib_data"
 
+# Health Check endpoint required for Render to mark the deployment as "Live"
+@app.get("/")
+@app.head("/")
+def health_check():
+    return {"status": "healthy"}
+
 @app.api_route("/api/data", methods=["GET", "HEAD"])
 def get_dashboard_data():
     if not MOTHERDUCK_TOKEN:
