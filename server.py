@@ -1,26 +1,26 @@
 import os
 import duckdb
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="PIB Dashboard API")
 
-# Configure CORS to allow your Cloudflare Pages frontend to fetch data
+# Production CORS Configuration
+# Locks down API access strictly to your Cloudflare Pages frontend
 app.add_middleware(
     CORSMiddleware,
-    # For production security, replace "*" with ["https://sol-pib-deduction.pages.dev"]
-    allow_origins=["*"], 
+    allow_origins=["https://sol-pib-deduction.pages.dev"], 
     allow_credentials=False,
-    allow_methods=["GET"],
+    allow_methods=["GET", "HEAD"], 
     allow_headers=["*"],
 )
 
-# Render will securely inject this environment variable at runtime
 MOTHERDUCK_TOKEN = os.getenv("MOTHERDUCK_TOKEN")
 DATABASE = "operator_performance"
 TABLE = "pib_data"
 
-@app.get("/api/data")
+@app.api_route("/api/data", methods=["GET", "HEAD"])
 def get_dashboard_data():
     if not MOTHERDUCK_TOKEN:
         raise HTTPException(status_code=500, detail="Server misconfiguration: Missing MotherDuck token.")
@@ -29,20 +29,23 @@ def get_dashboard_data():
         # Connect to MotherDuck
         con = duckdb.connect(f"md:?motherduck_token={MOTHERDUCK_TOKEN}")
         
-        # Fetch all records. MotherDuck executes this rapidly in the cloud.
-        query = f"SELECT * FROM {DATABASE}.main.{TABLE}"
-        df = con.sql(query).df()
+        # 1. Protect Render instance by capping DuckDB's memory footprint
+        con.execute("SET max_memory = '256MB';")
         
-        # Convert date objects to strings so FastAPI can serialize them to JSON
-        if 'date' in df.columns:
-            df['date'] = df['date'].astype(str)
-            
-        # Convert DataFrame to a list of dictionaries 
-        # (This perfectly matches the RAW_DATA structure your frontend expects)
-        records = df.to_dict(orient="records")
+        # 2. Let DuckDB format the data as a JSON string directly in C++
+        # This completely bypasses Pandas, saving hundreds of megabytes of RAM
+        query = f"SELECT to_json(list(t)) FROM {DATABASE}.main.{TABLE} t"
+        json_result = con.sql(query).fetchone()[0]
         
         con.close()
-        return records
+        
+        # 3. Handle edge case for an empty table
+        if json_result is None:
+            json_result = "[]"
+            
+        # 4. Return the raw string directly
+        # The frontend receives the exact same array of objects it expects, requiring 0 frontend changes
+        return Response(content=json_result, media_type="application/json")
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
